@@ -2,14 +2,6 @@
 
 module Precision = Hardcaml_computation_dsl.Precision
 
-type t
-
-(** Create a software model with the given kernel weights. *)
-val create : Precision.t -> kernel:float list -> t
-
-(** Clear the shift register state, keeping the same kernel. *)
-val clear : t -> t
-
-(** Push a new input value and return the convolution output. Models the fixed-point
-    arithmetic including quantization and overflow. *)
-val push_float : t -> float -> float
+(** Compute 1D convolution of [input] with [kernel], modeling the fixed-point arithmetic
+    including quantization and overflow. Returns one output per input element. *)
+val conv1d : Precision.t -> kernel:float list -> input:float list -> float list

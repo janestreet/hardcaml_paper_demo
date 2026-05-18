@@ -8,9 +8,11 @@ module Precision = Hardcaml_computation_dsl.Precision
 
 module Make (Config : Config.S) = struct
   module Conv = Conv1d.Make (Config)
-  module L = Lws_cyclesim.With_interface (Conv.I) (Conv.O)
+  module L = Hardcaml_test_harness.Lws_harness.Make (Conv.I) (Conv.O)
 
-  let run_testbench testbench = L.run (Conv.create ~build_mode:Simulation) testbench
+  let run_testbench testbench =
+    L.run ~create:(Conv.create ~build_mode:Simulation) testbench
+  ;;
 
   let float_to_fixed flt =
     Fixed_point_utils.float_to_fixed_bits
@@ -24,10 +26,8 @@ module Make (Config : Config.S) = struct
   ;;
 
   let validate_output_values ~kernel ~input_values ~output_values =
-    (* Create software model with the same kernel as hardware *)
-    let model = Software_model.create Config.element_precision ~kernel in
     let expected_outputs =
-      List.map input_values ~f:(fun v -> Software_model.push_float model v)
+      Software_model.conv1d Config.element_precision ~kernel ~input:input_values
     in
     (* Verify they match (with some tolerance for fixed-point rounding) *)
     let hw_outputs = Vec.to_list output_values in
@@ -46,14 +46,19 @@ module Make (Config : Config.S) = struct
     ~input_values
     ~print_output
     (h @ local)
-    (sim_context : Lws_context.M(Conv.I)(Conv.O).t)
+    ~(inputs : Bits.t ref Conv.I.t)
+    ~(outputs : Bits.t ref Conv.O.t Before_and_after_edge.t)
     =
-    let%tydi { inputs; outputs; _ } = sim_context in
     let output_values = Vec.create () in
     (* Set kernel weights (constant for this test) *)
     List.iter2_exn inputs.kernel.weights kernel_values ~f:(fun port weight ->
-      port := float_to_fixed weight)
-    [@nontail];
+      port := float_to_fixed weight);
+    Lws.spawn_unit h (fun h ->
+      List.iter input_values ~f:(fun v ->
+        inputs.input_element.value := float_to_fixed v;
+        inputs.input_element.valid := Bits.vdd;
+        Lws.step h);
+      inputs.input_element.valid := Bits.gnd);
     let collector =
       Lws.spawn h (fun h ->
         let num_inputs = List.length input_values in
@@ -66,12 +71,6 @@ module Make (Config : Config.S) = struct
               (fixed_to_float !(outputs.after_edge.output_element.value))
         done)
     in
-    List.iter input_values ~f:(fun v ->
-      inputs.input_element.value := float_to_fixed v;
-      inputs.input_element.valid := Bits.vdd;
-      Lws.step h)
-    [@nontail];
-    inputs.input_element.valid := Bits.gnd;
     Lws.wait h collector;
     if print_output then print_output_values output_values;
     print_endline "";
@@ -83,13 +82,14 @@ module Make (Config : Config.S) = struct
     printf "Window size: %d\n" Config.window_size;
     printf "Latency: %d\n" Conv.latency;
     printf "\n";
-    let testbench (h @ local) (sim_context : Lws_context.M(Conv.I)(Conv.O).t) =
+    let testbench (h @ local) ~inputs ~outputs =
       run_single_test_example
         ~print_output:true
         ~kernel_values
         ~input_values
+        ~inputs
+        ~outputs
         h
-        sim_context
     in
     run_testbench testbench
   ;;

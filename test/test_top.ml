@@ -11,7 +11,7 @@ let random = Splittable_random.create Random.State.default
 
 module Make (Config : Config.S) = struct
   module Dut = Top.Make (Config)
-  module L = Lws_cyclesim.With_interface (Dut.I) (Dut.O)
+  module L = Hardcaml_test_harness.Lws_harness.Make (Dut.I) (Dut.O)
 
   type sim_context = L.sim_context
 
@@ -92,11 +92,10 @@ module Make (Config : Config.S) = struct
 
   let compute_expected ~kernel (inputs : float list) : float list =
     let kernel_list = Array.to_list kernel in
-    let model = Software_model.create Config.element_precision ~kernel:kernel_list in
-    List.map inputs ~f:(fun v -> Software_model.push_float model v)
+    Software_model.conv1d Config.element_precision ~kernel:kernel_list ~input:inputs
   ;;
 
-  let print_waveform (sim_context : sim_context) =
+  let print_waveform ~start_cycle_additional_offset waveform =
     let display_rules =
       let open Display_rule in
       [ port_name_is "clock" ~wave_format:Bit
@@ -110,28 +109,36 @@ module Make (Config : Config.S) = struct
       ; port_name_is "fpga_to_host$tlast" ~wave_format:Bit
       ]
     in
-    Lws_context.Waveform.print
-      ~start_cycle:(Config.window_size * 3)
+    Hardcaml_waveterm.Waveform.print
+      ~start_cycle:((Config.window_size * 3) + start_cycle_additional_offset)
       ~signals_width:28
       ~wave_width:1
       ~display_width:90
       ~display_rules
-      sim_context
+      waveform
   ;;
 
-  let run_testbench testbench =
-    let backend_specific_config =
-      { Lws_cyclesim.Backend_specific_config.default with
-        waves = true
-      ; cyclesim_config = Cyclesim.Config.trace_all
-      }
+  let run_testbench ~print_waves_start_cycle_offset testbench =
+    let print_waves_after_test =
+      match print_waves_start_cycle_offset with
+      | None -> None
+      | Some start_cycle_additional_offset ->
+        Some (print_waveform ~start_cycle_additional_offset)
     in
-    L.run ~backend_specific_config (Dut.create ~build_mode:Simulation) testbench
+    L.run_advanced
+      ?print_waves_after_test
+      ~trace:`Everything
+      ~create:(Dut.create ~build_mode:Simulation)
+      testbench
   ;;
 
   let generate_float = Hardcaml_paper_demo_driver.Fixed_point_utils.generate_float
 
-  let test_single_request ?kernel ~print_waves (input_values : float list) =
+  let test_single_request
+    ?print_waves_start_cycle_offset
+    ?kernel
+    (input_values : float list)
+    =
     let kernel =
       match kernel with
       | Some kernel -> kernel
@@ -162,7 +169,6 @@ module Make (Config : Config.S) = struct
       for _ = 1 to 3 do
         Lws.step h
       done;
-      if print_waves then print_waveform sim_context;
       (* Validate results - should be exact since software model matches hardware rounding *)
       let received_floats =
         List.init num_values ~f:(fun i -> F64.to_float (Array.unsafe_get dst i))
@@ -190,7 +196,7 @@ module Make (Config : Config.S) = struct
               (input_values : float list)
               (kernel : float array)]
     in
-    run_testbench testbench
+    run_testbench ~print_waves_start_cycle_offset testbench
   ;;
 end
 
@@ -201,7 +207,7 @@ module%test Test_with_size_3_window = struct
     end)
 
   let%expect_test ("3 values with waveform" [@tags "runtime5-only"]) =
-    test_single_request ~print_waves:false [ 0.125; 0.375; -0.25 ];
+    test_single_request [ 0.125; 0.375; -0.25 ];
     [%expect
       {|
       (kernel (0 -2.90625 124.5390625))
@@ -216,31 +222,12 @@ module%test Test_with_size_3_window = struct
   ;;
 
   let%expect_test ("5 values with waveform" [@tags "runtime5-only"]) =
-    test_single_request ~print_waves:true [ 1.0; 2.0; 3.0; 4.0; 5.0 ];
+    test_single_request
+      ~print_waves_start_cycle_offset:5
+        (* Start from cycle 5 to show the more interesting segment of the waveform. *)
+      [ 1.0; 2.0; 3.0; 4.0; 5.0 ];
     [%expect
       {|
-      ┌Signals───────────────────┐┌Waves───────────────────────────────────────────────────────┐
-      │clock                     ││┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ │
-      │                          ││  └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─│
-      │host_to_fpga$tvalid       ││                            ┌───────────────────┐           │
-      │                          ││────────────────────────────┘                   └───────────│
-      │host_to_fpga$tready       ││────────────────────────────────────────────────────────────│
-      │                          ││                                                            │
-      │                          ││────────────────────────────┬───┬───┬───┬───┬───────────────│
-      │host_to_fpga$tdata        ││ 00000000                   │00.│00.│00.│00.│00000500       │
-      │                          ││────────────────────────────┴───┴───┴───┴───┴───────────────│
-      │host_to_fpga$tlast        ││                                            ┌───────────────│
-      │                          ││────────────────────────────────────────────┘               │
-      │fpga_to_host$tvalid       ││                                                ┌───────────│
-      │                          ││────────────────────────────────────────────────┘           │
-      │fpga_to_host$tready       ││                                                    ┌───┐   │
-      │                          ││────────────────────────────────────────────────────┘   └───│
-      │                          ││────────────────────────────────────────────────┬───────┬───│
-      │fpga_to_host$tdata        ││ 00000000                                       │000003.│FF.│
-      │                          ││────────────────────────────────────────────────┴───────┴───│
-      │fpga_to_host$tlast        ││                                                            │
-      │                          ││────────────────────────────────────────────────────────────│
-      └──────────────────────────┘└────────────────────────────────────────────────────────────┘
       (kernel (0.140625 -22.234375 3.07421875))
       ┌────────┬──────────┐
       │  Input │   Output │
@@ -251,6 +238,29 @@ module%test Test_with_size_3_window = struct
       │ 4.0000 │ -54.1250 │
       │ 5.0000 │ -73.1445 │
       └────────┴──────────┘
+
+      ┌Signals───────────────────┐┌Waves───────────────────────────────────────────────────────┐
+      │clock                     ││┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ ┌─┐ │
+      │                          ││  └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─┘ └─│
+      │host_to_fpga$tvalid       ││        ┌───────────────────┐                               │
+      │                          ││────────┘                   └───────────────────────────────│
+      │host_to_fpga$tready       ││────────────────────────────────────────────────────────────│
+      │                          ││                                                            │
+      │                          ││────────┬───┬───┬───┬───┬───────────────────────────────────│
+      │host_to_fpga$tdata        ││ 000000.│00.│00.│00.│00.│00000500                           │
+      │                          ││────────┴───┴───┴───┴───┴───────────────────────────────────│
+      │host_to_fpga$tlast        ││                        ┌───────────────────────────────────│
+      │                          ││────────────────────────┘                                   │
+      │fpga_to_host$tvalid       ││                            ┌───────────────────────────┐   │
+      │                          ││────────────────────────────┘                           └───│
+      │fpga_to_host$tready       ││                                ┌───┐   ┌───────────────┐   │
+      │                          ││────────────────────────────────┘   └───┘               └───│
+      │                          ││────────────────────────────┬───────┬───────┬───┬───┬───┬───│
+      │fpga_to_host$tdata        ││ 00000000                   │000003.│FFFFEF.│FF.│FF.│FF.│00.│
+      │                          ││────────────────────────────┴───────┴───────┴───┴───┴───┴───│
+      │fpga_to_host$tlast        ││                                                    ┌───┐   │
+      │                          ││────────────────────────────────────────────────────┘   └───│
+      └──────────────────────────┘└────────────────────────────────────────────────────────────┘
       |}]
   ;;
 end
@@ -270,7 +280,7 @@ module%test Test_with_size_5_window = struct
         ~random
         (List.gen_with_length 5 (generate_float Config.element_precision))
     in
-    test_single_request ~print_waves:false values;
+    test_single_request values;
     [%expect
       {|
       (kernel (-0.234375 53.19921875 -128 -1.296875 0.08203125))
