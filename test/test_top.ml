@@ -127,7 +127,7 @@ module Make (Config : Config.S) = struct
     in
     L.run_advanced
       ?print_waves_after_test
-      ~trace:`Everything
+      ~trace:`All_named
       ~create:(Dut.create ~build_mode:Simulation)
       testbench
   ;;
@@ -206,7 +206,7 @@ module%test Test_with_size_3_window = struct
       let element_precision = { Precision.signed = true; i_bits = 8; f_bits = 8 }
     end)
 
-  let%expect_test ("3 values with waveform" [@tags "runtime5-only"]) =
+  let%expect_test "3 values with waveform" =
     test_single_request [ 0.125; 0.375; -0.25 ];
     [%expect
       {|
@@ -221,7 +221,7 @@ module%test Test_with_size_3_window = struct
       |}]
   ;;
 
-  let%expect_test ("5 values with waveform" [@tags "runtime5-only"]) =
+  let%expect_test "5 values with waveform" =
     test_single_request
       ~print_waves_start_cycle_offset:5
         (* Start from cycle 5 to show the more interesting segment of the waveform. *)
@@ -273,7 +273,7 @@ module%test Test_with_size_5_window = struct
 
   include Make (Config)
 
-  let%expect_test ("10 values" [@tags "runtime5-only"]) =
+  let%expect_test "10 values" =
     let values =
       Quickcheck.Generator.generate
         ~size:1

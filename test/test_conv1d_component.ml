@@ -132,7 +132,7 @@ module%test Test_case_1 = struct
       let element_precision = { Precision.signed = true; i_bits = 8; f_bits = 8 }
     end)
 
-  let%expect_test ("basic" [@tags "runtime5-only"]) =
+  let%expect_test "basic" =
     test_single_example
       ~kernel_values:[ 0.25; 0.5; 0.25 ]
       ~input_values:[ 1.0; 2.0; 3.0; 4.0; 5.0 ];
@@ -150,7 +150,7 @@ module%test Test_case_1 = struct
       |}]
   ;;
 
-  let%expect_test ("quickcheck" [@tags "runtime5-only"]) =
+  let%expect_test "quickcheck" =
     test_quickcheck ~num_kernels_to_test:10 ~max_num_input_elements_to_test_per_kernel:100;
     [%expect {| |}]
   ;;
@@ -162,7 +162,7 @@ module%test Test_case_2 = struct
       let element_precision = { Precision.signed = true; i_bits = 16; f_bits = 16 }
     end)
 
-  let%expect_test ("basic" [@tags "runtime5-only"]) =
+  let%expect_test "basic" =
     test_single_example
       ~kernel_values:[ 0.1; 0.2; 0.4; 0.2; 0.1 ]
       ~input_values:[ 1.0; 2.0; 3.0; 4.0; 5.0; 6.0; 7.0 ];
@@ -182,7 +182,7 @@ module%test Test_case_2 = struct
       |}]
   ;;
 
-  let%expect_test ("quickcheck" [@tags "runtime5-only"]) =
+  let%expect_test "quickcheck" =
     test_quickcheck ~num_kernels_to_test:10 ~max_num_input_elements_to_test_per_kernel:100;
     [%expect {| |}]
   ;;

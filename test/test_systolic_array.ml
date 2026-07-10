@@ -75,7 +75,7 @@ let software_matrix_multiply ~a ~b =
       !sum))
 ;;
 
-let%expect_test ("3x3 matrix example" [@tags "runtime5-only"]) =
+let%expect_test "3x3 matrix example" =
   let a = [| [| 1; 4; 7 |]; [| 2; 1; 3 |]; [| 1; 1; 1 |] |] in
   let b = [| [| 1; 5; 1 |]; [| 1; 1; 2 |]; [| 9; 8; 1 |] |] in
   let testbench (h @ local) ~inputs ~outputs =
